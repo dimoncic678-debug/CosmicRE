@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>CosmicRE</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;overflow:hidden;background:#0a0a12;font-family:-apple-system,Roboto,sans-serif;color:#fff;user-select:none}
+  canvas{display:block}
+  .overlay{position:fixed;inset:0;background:rgba(5,8,20,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;padding:20px;text-align:center}
+  .hidden{display:none!important}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:2px;color:#7fd4ff}
+  h2{font-size:18px;margin:0 0 14px;color:#aac}
+  .btn{background:#2a4a7a;color:#fff;border:none;padding:14px 26px;border-radius:10px;font-size:17px;margin:6px;min-width:210px}
+  .btn:active{background:#3a5a8a}
+  .btn.green{background:#1a6a3a}
+  input{width:240px;max-width:80vw;padding:12px;font-size:17px;border-radius:8px;border:1px solid #446;background:#111a2a;color:#fff;text-align:center}
+  .swatch{display:inline-block;width:42px;height:42px;margin:5px;border-radius:8px;border:3px solid #333}
+  .swatch.sel{border-color:#fff}
+  #swatches{margin:12px 0}
+  #hud{position:fixed;top:8px;left:8px;z-index:50;font-size:13px;line-height:1.45;text-shadow:0 0 4px #000;pointer-events:none}
+  #msg{position:fixed;top:38%;left:50%;transform:translateX(-50%);z-index:60;font-size:18px;color:#ff0;text-shadow:0 0 6px #000;pointer-events:none;text-align:center;width:90%}
+  #joystick{position:fixed;left:22px;bottom:22px;width:130px;height:130px;z-index:40;border-radius:50%;background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.2)}
+  #knob{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:rgba(120,200,255,.45)}
+  #actions{position:fixed;right:18px;bottom:22px;z-index:40;display:flex;flex-direction:column;gap:10px}
+  .abtn{width:74px;height:74px;border-radius:50%;background:rgba(60,100,160,.55);border:2px solid rgba(255,255,255,.3);color:#fff;font-size:12px;font-weight:bold;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px}
+  .abtn:active{background:rgba(100,160,220,.7)}
+  #upgradePanel{position:fixed;inset:0;background:rgba(5,8,20,.96);z-index:90;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px}
+  .upg-row{display:flex;justify-content:space-between;align-items:center;width:100%;max-width:340px;margin:6px 0;background:#15203a;padding:10px 14px;border-radius:8px}
+  .upg-row button{background:#2a6a3a;border:none;color:#fff;padding:8px 14px;border-radius:6px}
+</style>
+</head>
+<body>
+
+<div id="menu" class="overlay">
+  <h1>COSMIC RE</h1>
+  <h2>Кооперативный сбор лута</h2>
+  <input id="nickInput" type="text" placeholder="Твой ник" maxlength="14">
+  <div id="swatches"></div>
+  <button class="btn green" id="btnCreate">СОЗДАТЬ ИГРУ</button>
+  <button class="btn" id="btnJoin">ПРИСОЕДИНИТЬСЯ</button>
+  <div style="font-size:12px;color:#667;margin-top:14px">Сетевая игра будет добавлена позже</div>
+</div>
+
+<div id="shipScreen" class="overlay hidden">
+  <h1>КОСМИЧЕСКИЙ КОРАБЛЬ</h1>
+  <h2 id="shipInfo">Уровень 1</h2>
+  <button class="btn green" id="btnFly">ВЫЛЕТ НА ЛОКАЦИЮ</button>
+  <button class="btn" id="btnStation">СТАНЦИЯ УЛУЧШЕНИЙ</button>
+</div>
+
+<div id="upgradePanel" class="hidden">
+  <h1>СТАНЦИЯ</h1>
+  <h2 id="stationScore">Очки: 0</h2>
+  <div id="upgList"></div>
+  <button class="btn" id="btnLeaveStation">НА КОРАБЛЬ</button>
+</div>
+
+<div id="hud" class="hidden"></div>
+<div id="msg"></div>
+<div id="joystick" class="hidden"><div id="knob"></div></div>
+<div id="actions" class="hidden">
+  <div class="abtn" id="btnInteract">ВЗЯТЬ</div>
+  <div class="abtn" id="btnCart">ТЕЛЕЖКА</div>
+  <div class="abtn" id="btnAttack">УДАР</div>
+</div>
+
+<script type="importmap">
+{
+  "imports":{
+    "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+    "@dimforge/rapier3d-compat":"https://unpkg.com/@dimforge/rapier3d-compat@0.12.0/rapier.es.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+await RAPIER.init();
+
+const SUIT_COLORS=[0x44aaff,0xff6644,0x66ff88,0xffcc44,0xaa66ff,0xff66cc,0x66ffee,0xffffff];
+let playerColor=parseInt(localStorage.getItem('suitColor')??'0x44aaff');
+if(!SUIT_COLORS.includes(playerColor))playerColor=SUIT_COLORS[0];
+let playerNick=localStorage.getItem('nick')??'Гость';
+
+let score=0,level=1;
+let upgrades={speed:0,hp:0,weight:0};
+let playerSpeed=5,maxWeight=6,maxHP=100,playerHP=100;
+let checkpoint={level:1,score:0,upgrades:{speed:0,hp:0,weight:0},speed:5,weight:6,hp:100};
+
+const WEAPONS=[
+  {name:'Меч',type:'melee',damage:35,range:2.6,cooldown:.5,color:0xcccccc},
+  {name:'Молоток',type:'melee',damage:55,range:2.3,cooldown:.9,color:0xaa7733},
+  {name:'Пистолет',type:'ranged',damage:22,range:14,cooldown:.4,color:0x333333},
+  {name:'Бластер',type:'ranged',damage:48,range:18,cooldown:.8,color:0x44ffaa},
+  {name:'Грената',type:'throw',damage:85,range:8,cooldown:1.5,color:0x44aa44}
+];
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x080810);
+scene.fog=new THREE.Fog(0x080810,25,75);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,200);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+const dirLight=new THREE.DirectionalLight(0xffffff,1.1);
+dirLight.position.set(10,25,10);scene.add(dirLight);
+scene.add(new THREE.AmbientLight(0x506080,.9));
+
+let world;
+let playerBody=null,playerMesh=null;
+let monsters=[],lootItems=[],weaponItems=[];
+let shipMesh=null,shipZone=new THREE.Vector3(0,0,-12);
+let cart={body:null,mesh:null,taken:false,items:[]};
+let carried=null,equippedWeapon=null,lastAttack=0,lootTarget=50;
+let running=false;
+
+const keys={},joy={active:false,dx:0,dz:0};
+const clock=new THREE.Clock();
+const hudEl=document.getElementById('hud'),msgEl=document.getElementById('msg');
+const menuEl=document.getElementById('menu'),shipEl=document.getElementById('shipScreen');
+const stationEl=document.getElementById('upgradePanel');
+const joyEl=document.getElementById('joystick'),knobEl=document.getElementById('knob');
+const actionsEl=document.getElementById('actions');
+
+function showMsg(t){msgEl.textContent=t;clearTimeout(showMsg._t);showMsg._t=setTimeout(()=>msgEl.textContent='',1700)}
+function updateHUD(){
+  hudEl.innerHTML=`Ник: ${playerNick}<br>Очки: ${score}<br>Ур: ${level} · Цель: ${lootTarget}<br>HP: ${Math.max(0,Math.round(playerHP))}/${maxHP}<br>Оружие: ${equippedWeapon?equippedWeapon.name:'—'}<br>Несу: ${carried?carried.value+' очк.':'—'}<br>Тележка: ${cart.items.length} предм.`;
+}
+
+// Меню
+const swEl=document.getElementById('swatches');
+SUIT_COLORS.forEach(c=>{
+  const d=document.createElement('div');
+  d.className='swatch'+(c===playerColor?' sel':'');
+  d.style.background='#'+c.toString(16).padStart(6,'0');
+  d.onclick=()=>{
+    playerColor=c;localStorage.setItem('suitColor','0x'+c.toString(16));
+    [...swEl.children].forEach(ch=>ch.classList.remove('sel'));d.classList.add('sel');
+  };
+  swEl.appendChild(d);
+});
+document.getElementById('nickInput').value=playerNick;
+document.getElementById('btnCreate').onclick=()=>{
+  const n=document.getElementById('nickInput').value.trim();
+  if(!n){showMsg('Введи ник');return}
+  playerNick=n;localStorage.setItem('nick',n);
+  menuEl.classList.add('hidden');shipEl.classList.remove('hidden');
+  document.getElementById('shipInfo').textContent=`Уровень ${level} · Очки ${score}`;
+};
+document.getElementById('btnJoin').onclick=()=>showMsg('Мультиплеер добавим следующим шагом');
+document.getElementById('btnFly').onclick=()=>{shipEl.classList.add('hidden');startLocation()};
+document.getElementById('btnStation').onclick=()=>{shipEl.classList.add('hidden');openStation()};
+document.getElementById('btnLeaveStation').onclick=()=>{
+  stationEl.classList.add('hidden');shipEl.classList.remove('hidden');
+  document.getElementById('shipInfo').textContent=`Уровень ${level} · Очки ${score}`;
+};
+
+// Управление
+function bindJoystick(){
+  const start=e=>{
+    joy.active=true;
+    const rect=joyEl.getBoundingClientRect();
+    const move=ev=>{
+      if(!joy.active)return;
+      const pt=ev.touches?ev.touches[0]:ev;
+      let x=pt.clientX-(rect.left+rect.width/2),y=pt.clientY-(rect.top+rect.height/2);
+      const max=50,len=Math.hypot(x,y);
+      if(len>max){x=x/len*max;y=y/len*max}
+      knobEl.style.left=(40+x)+'px';knobEl.style.top=(40+y)+'px';
+      joy.dx=x/max;joy.dz=y/max;
+    };
+    const end=()=>{
+      joy.active=false;joy.dx=0;joy.dz=0;
+      knobEl.style.left='40px';knobEl.style.top='40px';
+      removeEventListener('touchmove',move);removeEventListener('touchend',end);
+      removeEventListener('mousemove',move);removeEventListener('mouseup',end);
+    };
+    addEventListener('touchmove',move,{passive:false});
+    addEventListener('touchend',end);
+    addEventListener('mousemove',move);
+    addEventListener('mouseup',end);
+  };
+  joyEl.addEventListener('touchstart',e=>{e.preventDefault();start(e)},{passive:false});
+  joyEl.addEventListener('mousedown',start);
+}
+bindJoystick();
+addEventListener('keydown',e=>keys[e.code]=true);
+addEventListener('keyup',e=>keys[e.code]=false);
+document.getElementById('btnInteract').onclick=()=>interact();
+document.getElementById('btnCart').onclick=()=>cartInteract();
+document.getElementById('btnAttack').onclick=()=>attack();
+addEventListener('keydown',e=>{
+  if(e.code==='KeyE')interact();
+  if(e.code==='KeyC')cartInteract();
+  if(e.code==='Space'){e.preventDefault();attack()}
+});
+
+// Модели
+function createAstronaut(color){
+  const g=new THREE.Group();
+  const suit=new THREE.MeshStandardMaterial({color,roughness:.6});
+  const visor=new THREE.MeshStandardMaterial({color:0x113355,emissive:0x224466,metalness:.9,roughness:.2});
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.35,.5,4,8),suit);torso.position.y=1;g.add(torso);
+  const pack=new THREE.Mesh(new THREE.BoxGeometry(.5,.6,.25),suit);pack.position.set(0,1,-.35);g.add(pack);
+  const helm=new THREE.Mesh(new THREE.SphereGeometry(.32,16,12),suit);helm.position.y=1.75;g.add(helm);
+  const vis=new THREE.Mesh(new THREE.SphereGeometry(.26,16,12,0,Math.PI*2,0,Math.PI/2),visor);
+  vis.position.set(0,1.78,.15);vis.rotation.x=-Math.PI/6;g.add(vis);
+  const armG=new THREE.CapsuleGeometry(.12,.45,4,6);
+  const aL=new THREE.Mesh(armG,suit);aL.position.set(-.45,1.1,0);g.add(aL);
+  const aR=new THREE.Mesh(armG,suit);aR.position.set(.45,1.1,0);g.add(aR);
+  const legG=new THREE.CapsuleGeometry(.14,.5,4,6);
+  const lL=new THREE.Mesh(legG,suit);lL.position.set(-.18,.35,0);g.add(lL);
+  const lR=new THREE.Mesh(legG,suit);lR.position.set(.18,.35,0);g.add(lR);
+  return g;
+}
+function createMonster(tier){
+  const g=new THREE.Group();
+  const mat=new THREE.MeshStandardMaterial({color:0x220000+tier*0x110000,roughness:.9});
+  const eye=new THREE.MeshStandardMaterial({color:0xff2200,emissive:0xff2200,emissiveIntensity:2});
+  const t=new THREE.Mesh(new THREE.CapsuleGeometry(.45,.9,4,8),mat);t.position.y=1.1;g.add(t);
+  const h=new THREE.Mesh(new THREE.SphereGeometry(.35,12,10),mat);h.position.y=1.9;g.add(h);
+  const e1=new THREE.Mesh(new THREE.SphereGeometry(.07,8,6),eye);e1.position.set(-.12,1.95,.3);g.add(e1);
+  const e2=new THREE.Mesh(new THREE.SphereGeometry(.07,8,6),eye);e2.position.set(.12,1.95,.3);g.add(e2);
+  return g;
+}
+function createLootMesh(value){
+  const m=new THREE.MeshStandardMaterial({
+    color:value>=30?0xff44ff:value>=18?0x44ddff:0xffaa44,
+    emissive:value>=30?0x441144:0x112233,metalness:.6,roughness:.3
+  });
+  return new THREE.Mesh(new THREE.OctahedronGeometry(.45,0),m);
+}
+function createWeaponMesh(w){
+  const m=new THREE.MeshStandardMaterial({color:w.color,metalness:.7,roughness:.3});
+  const g=new THREE.Group();
+  if(w.type==='melee'){
+    const h=new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,.9,6),new THREE.MeshStandardMaterial({color:0x553311}));
+    h.position.y=.45;g.add(h);
+    const b=new THREE.Mesh(new THREE.BoxGeometry(.12,.7,.12),m);b.position.y=1.1;g.add(b);
+  }else{
+    const b=new THREE.Mesh(new THREE.BoxGeometry(.15,.15,.6),m);g.add(b);
+  }
+  return g;
+}
+function createShip(){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(4,1.2,6),
+    new THREE.MeshStandardMaterial({color:0x667788,metalness:.7,roughness:.3}));
+  body.position.y=1;g.add(body);
+  const cabin=new THREE.Mesh(new THREE.BoxGeometry(2.2,1,2.2),
+    new THREE.MeshStandardMaterial({color:0x88aacc,metalness:.9,roughness:.2,emissive:0x113355}));
+  cabin.position.set(0,2.2,-1.2);g.add(cabin);
+  const glow=new THREE.Mesh(new THREE.CylinderGeometry(2.8,2.8,.1,24),
+    new THREE.MeshStandardMaterial({color:0x22ff88,emissive:0x116644,transparent:true,opacity:.35}));
+  glow.position.y=.05;g.add(glow);
+  return g;
+}
+function createCartMesh(){
+  const g=new THREE.Group();
+  const base=new THREE.Mesh(new THREE.BoxGeometry(1.6,.15,1.1),
+    new THREE.MeshStandardMaterial({color:0x556677,metalness:.5,roughness:.5}));
+  base.position.y=.55;g.add(base);
+  const sideM=new THREE.MeshStandardMaterial({color:0x445566,metalness:.4,roughness:.6});
+  const s1=new THREE.Mesh(new THREE.BoxGeometry(.1,.5,1.1),sideM);s1.position.set(-.8,.8,0);g.add(s1);
+  const s2=s1.clone();s2.position.x=.8;g.add(s2);
+  const s3=new THREE.Mesh(new THREE.BoxGeometry(1.6,.5,.1),sideM);s3.position.set(0,.8,-.5);g.add(s3);
+  const s4=s3.clone();s4.position.z=.5;g.add(s4);
+  const whM=new THREE.MeshStandardMaterial({color:0x222222});
+  [[-.6,-.45],[.6,-.45],[-.6,.45],[.6,.45]].forEach(([x,z])=>{
+    const w=new THREE.Mesh(new THREE.CylinderGeometry(.18,.18,.12,10),whM);
+    w.rotation.z=Math.PI/2;w.position.set(x,.18,z);g.add(w);
+  });
+  return g;
+}
+// ---------- Чекпоинты ----------
+function saveCheckpoint(){
+  checkpoint = {
+    level,
+    score,
+    upgrades: {...upgrades},
+    speed: playerSpeed,
+    weight: maxWeight,
+    hp: maxHP
+  };
+  showMsg(`Точка сохранения: уровень ${level}`);
+}
+
+function loadCheckpoint(){
+  level = checkpoint.level;
+  score = checkpoint.score;
+  upgrades = {...checkpoint.upgrades};
+  playerSpeed = checkpoint.speed;
+  maxWeight = checkpoint.weight;
+  maxHP = checkpoint.hp;
+  playerHP = maxHP;
+  updateHUD();
+}
+
+function rollbackToCheckpoint(){
+  showMsg('Смерть! Откат к последней точке сохранения...');
+  running = false;
+  setTimeout(()=>{
+    loadCheckpoint();
+    startLocation();
+  }, 1800);
+}
+
+// ---------- Очистка локации ----------
+function clearLocation(){
+  monsters.forEach(m=>{ scene.remove(m.mesh); if(world) world.removeRigidBody(m.body); });
+  lootItems.forEach(i=>{ scene.remove(i.mesh); if(world) world.removeRigidBody(i.body); });
+  weaponItems.forEach(w=>{ scene.remove(w.mesh); if(world) world.removeRigidBody(w.body); });
+  monsters=[]; lootItems=[]; weaponItems=[];
+  if(playerMesh){ scene.remove(playerMesh); playerMesh=null; }
+  if(playerBody){ if(world) world.removeRigidBody(playerBody); playerBody=null; }
+  if(shipMesh){ scene.remove(shipMesh); shipMesh=null; }
+  if(cart.mesh){ scene.remove(cart.mesh); cart.mesh=null; }
+  if(cart.body){ if(world) world.removeRigidBody(cart.body); cart.body=null; }
+  cart={body:null,mesh:null,taken:false,items:[]};
+  carried=null; equippedWeapon=null;
+}
+
+// ---------- Генерация локации ----------
+function startLocation(){
+  clearLocation();
+  if(world){ world.free(); }
+  world = new RAPIER.World({x:0,y:-9.81,z:0});
+
+  // Пол
+  const gb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+  world.createCollider(RAPIER.ColliderDesc.cuboid(60,0.1,60), gb);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120,120), new THREE.MeshStandardMaterial({color:0x1a1a2e}));
+  floor.rotation.x = -Math.PI/2;
+  scene.add(floor);
+
+  lootTarget = 40 + level*25;
+  playerHP = maxHP;
+
+  // Корабль (зона выхода)
+  shipZone.set(0,0,-12);
+  shipMesh = createShip();
+  shipMesh.position.copy(shipZone);
+  scene.add(shipMesh);
+
+  // Игрок (спавн у корабля)
+  playerBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,1.5,-8).lockRotations());
+  world.createCollider(RAPIER.ColliderDesc.capsule(0.5,0.4), playerBody);
+  playerMesh = createAstronaut(playerColor);
+  scene.add(playerMesh);
+
+  // Тележка на корабле
+  cart.mesh = createCartMesh();
+  cart.mesh.position.set(2, 1.2, -11);
+  scene.add(cart.mesh);
+  cart.taken = false;
+  cart.items = [];
+
+  // Стены
+  const wallMat = new THREE.MeshStandardMaterial({color:0x2a2a4a});
+  for(let i=0;i<8;i++){
+    const w = 2+Math.random()*6, h = 2+Math.random()*2, d = 2+Math.random()*6;
+    const x = (Math.random()-0.5)*50, z = (Math.random()-0.5)*50;
+    if (Math.hypot(x, z+12) < 9) continue; // не спавним у корабля
+    const wb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,h/2,z));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(w/2,h/2,d/2), wb);
+    const wm = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), wallMat);
+    wm.position.set(x,h/2,z);
+    scene.add(wm);
+  }
+
+  // Лут
+  const lootCount = 10 + Math.floor(level*1.5);
+  for(let i=0;i<lootCount;i++){
+    const x = (Math.random()-0.5)*55, z = (Math.random()-0.5)*55;
+    const value = 5 + Math.floor(Math.random()*(8+level*4));
+    const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,1,z));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.4,0.4,0.4).setDensity(0.5), b);
+    const m = createLootMesh(value);
+    scene.add(m);
+    lootItems.push({body:b, mesh:m, value, carried:false});
+  }
+
+  // Оружие
+  const wCount = 2 + Math.floor(Math.random()*3);
+  for(let i=0;i<wCount;i++){
+    const w = WEAPONS[Math.floor(Math.random()*WEAPONS.length)];
+    const x = (Math.random()-0.5)*50, z = (Math.random()-0.5)*50;
+    const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,0.5,z));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.2,0.2,0.2), b);
+    const m = createWeaponMesh(w);
+    scene.add(m);
+    weaponItems.push({body:b, mesh:m, def:w});
+  }
+
+  // Мобы
+  const mCount = 3 + level;
+  for(let i=0;i<mCount;i++){
+    const x = (Math.random()-0.5)*55, z = (Math.random()-0.5)*55;
+    if(Math.hypot(x, z+12) < 14) { i--; continue; }
+    const hp = 40 + level*20;
+    const aggro = 2.5 + level*0.5;
+    const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,1.5,z).lockRotations());
+    world.createCollider(RAPIER.ColliderDesc.capsule(0.6,0.5), b);
+    const m = createMonster(Math.min(level,4));
+    scene.add(m);
+    monsters.push({body:b, mesh:m, hp, maxHp:hp, speed:aggro, state:'patrol',
+      target:new THREE.Vector3(x,0,z), timer:0, attackCd:0});
+  }
+
+  hudEl.classList.remove('hidden');
+  joyEl.classList.remove('hidden');
+  actionsEl.classList.remove('hidden');
+  updateHUD();
+  showMsg(`Локация ${level}: собери лута на ${lootTarget} и донеси до корабля`);
+  running = true;
+  animate();
+}
+
+// ---------- Взаимодействие ----------
+function interact(){
+  if(!playerBody || !running) return;
+  if(carried){
+    carried.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    carried.carried = false;
+    carried = null;
+    updateHUD();
+    return;
+  }
+  const p = playerBody.translation();
+
+  // Оружие
+  for(const w of weaponItems){
+    const t = w.body.translation();
+    if(Math.hypot(t.x-p.x, t.z-p.z) < 2.5){
+      equippedWeapon = w.def;
+      showMsg('Взял: '+w.def.name);
+      w.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+      updateHUD();
+      return;
+    }
+  }
+  // Лут
+  for(const it of lootItems){
+    if(it.carried) continue;
+    const t = it.body.translation();
+    if(Math.hypot(t.x-p.x, t.z-p.z) < 2.5){
+      it.carried = true;
+      it.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+      carried = it;
+      showMsg('Взял лут ('+it.value+')');
+      updateHUD();
+      return;
+    }
+  }
+  showMsg('Рядом ничего нет');
+}
+
+// ---------- Тележка ----------
+function cartInteract(){
+  if(!playerBody || !running) return;
+  const p = playerBody.translation();
+
+  // Взять/отпустить тележку
+  if(!cart.taken){
+    if(cart.mesh){
+      const t = cart.mesh.position;
+      if(Math.hypot(t.x-p.x, t.z-p.z) < 3){
+        cart.taken = true;
+        showMsg('Тележка с тобой (везёшь за собой)');
+        return;
+      }
+    }
+    showMsg('Подойди к тележке на корабле');
+    return;
+  }
+
+  // Положить/достать предмет
+  if(carried && cart.items.length < 4){
+    cart.items.push(carried.value);
+    scene.remove(carried.mesh);
+    world.removeRigidBody(carried.body);
+    const idx = lootItems.indexOf(carried);
+    if(idx>=0) lootItems.splice(idx,1);
+    carried = null;
+    showMsg('Положил в тележку');
+    updateHUD();
+  } else if(cart.items.length > 0){
+    // Достать последний
+    const val = cart.items.pop();
+    const x = p.x + 1, z = p.z;
+    const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,1,z));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.4,0.4,0.4).setDensity(0.5), b);
+    const m = createLootMesh(val);
+    scene.add(m);
+    const it = {body:b, mesh:m, value:val, carried:false};
+    lootItems.push(it);
+    it.carried = true;
+    b.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    carried = it;
+    showMsg('Достал из тележки ('+val+')');
+    updateHUD();
+  } else {
+    showMsg(carried ? 'Тележка заполнена' : 'Тележка пуста');
+  }
+}
+
+// ---------- Атака ----------
+function attack(){
+  if(!running || !equippedWeapon) { showMsg('Нет оружия'); return; }
+  const now = clock.getElapsedTime();
+  if(now - lastAttack < equippedWeapon.cooldown) return;
+  lastAttack = now;
+  const p = playerBody.translation();
+  let hit = false;
+  for(const m of monsters){
+    const t = m.body.translation();
+    const d = Math.hypot(t.x-p.x, t.z-p.z);
+    if(d < equippedWeapon.range){
+      m.hp -= equippedWeapon.damage;
+      hit = true;
+      if(m.hp <= 0){
+        scene.remove(m.mesh);
+        world.removeRigidBody(m.body);
+        monsters.splice(monsters.indexOf(m),1);
+        score += 5;
+        showMsg('Моб убит! +5');
+        updateHUD();
+      }
+      break;
+    }
+  }
+  if(!hit) showMsg('Промах');
+}
+
+// ---------- Станция ----------
+function openStation(){
+  stationEl.classList.remove('hidden');
+  renderStation();
+}
+function renderStation(){
+  document.getElementById('stationScore').textContent = 'Очки: '+score;
+  const list = document.getElementById('upgList');
+  list.innerHTML = '';
+  const defs = [
+    {key:'speed', name:'Скорость', cost:20+upgrades.speed*15, apply:()=>{playerSpeed+=0.8}},
+    {key:'hp', name:'Здоровье', cost:20+upgrades.hp*15, apply:()=>{maxHP+=25}},
+    {key:'weight', name:'Грузоподъёмность', cost:20+upgrades.weight*15, apply:()=>{maxWeight+=2}}
+  ];
+  defs.forEach(d=>{
+    const row = document.createElement('div');
+    row.className = 'upg-row';
+    row.innerHTML = `<span>${d.name} (ур. ${upgrades[d.key]})</span>`;
+    const b = document.createElement('button');
+    b.textContent = d.cost + ' очк.';
+    b.onclick = ()=>{
+      if(score >= d.cost){
+        score -= d.cost;
+        upgrades[d.key]++;
+        d.apply();
+        updateHUD();
+        renderStation();
+      } else showMsg('Недостаточно очков');
+    };
+    row.appendChild(b);
+    list.appendChild(row);
+  });
+}
+
+// ---------- Проверка сдачи лута в зону корабля ----------
+function tryDeliver(){
+  const p = playerBody.translation();
+  const dShip = Math.hypot(p.x - shipZone.x, p.z - shipZone.z);
+  if(dShip > 3.5) return;
+
+  // Если в руках лут
+  if(carried && carried.value){
+    score += carried.value;
+    showMsg('Сдал лут: +'+carried.value);
+    scene.remove(carried.mesh);
+    world.removeRigidBody(carried.body);
+    const idx = lootItems.indexOf(carried);
+    if(idx>=0) lootItems.splice(idx,1);
+    carried = null;
+    updateHUD();
+  }
+
+  // Если тележка с лутом в зоне
+  if(cart.taken && cart.mesh && cart.items.length > 0){
+    const tc = cart.mesh.position;
+    if(Math.hypot(tc.x-shipZone.x, tc.z-shipZone.z) < 4){
+      let sum = 0;
+      cart.items.forEach(v=>sum+=v);
+      score += sum;
+      cart.items = [];
+      showMsg('Тележка сдана: +'+sum);
+      updateHUD();
+    }
+  }
+
+  // Проверка: набрали ли цель
+  if(score >= lootTarget){
+    showMsg('Цель выполнена! Переход на следующий уровень...');
+    running = false;
+    setTimeout(()=>{
+      level++;
+      if(level % 5 === 0) saveCheckpoint();
+      shipEl.classList.remove('hidden');
+      hudEl.classList.add('hidden');
+      joyEl.classList.add('hidden');
+      actionsEl.classList.add('hidden');
+      document.getElementById('shipInfo').textContent = `Уровень ${level} · Очки ${score}`;
+    }, 1800);
+  }
+}
+
+// ---------- Игровой цикл ----------
+function animate(){
+  if(!world || !playerBody || !running) return;
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = clock.getElapsedTime();
+
+  // Ввод
+  let dx = (keys.KeyD?1:0)-(keys.KeyA?1:0) + joy.dx;
+  let dz = (keys.KeyS?1:0)-(keys.KeyW?1:0) + joy.dz;
+  const len = Math.hypot(dx,dz);
+  if(len > 1){ dx/=len; dz/=len; }
+  const p = playerBody.translation();
+  const loadPenalty = carried ? Math.max(0.35, 1 - carried.value/(lootTarget*2)) : 1;
+  const sp = playerSpeed * loadPenalty;
+  playerBody.setLinvel({x:dx*sp, y:playerBody.linvel().y, z:dz*sp}, true);
+
+  if(carried){
+    carried.body.setNextKinematicTranslation({x:p.x, y:p.y+1.2, z:p.z});
+  }
+
+  // Тележка едет за игроком
+  if(cart.taken && cart.mesh){
+    const targetX = p.x - dx*1.8;
+    const targetZ = p.z - dz*1.8;
+    cart.mesh.position.x += (targetX - cart.mesh.position.x) * Math.min(1, dt*4);
+    cart.mesh.position.z += (targetZ - cart.mesh.position.z) * Math.min(1, dt*4);
+  }
+
+  // Мобы
+  for(const m of monsters){
+    const mp = m.body.translation();
+    const distP = Math.hypot(p.x-mp.x, p.z-mp.z);
+    if(distP < 12){ m.state='chase'; m.target.set(p.x,0,p.z); }
+    else if(m.state==='chase' && distP > 18){ m.state='patrol'; m.timer=0; }
+
+    let tx, tz;
+    if(m.state==='chase'){ tx=p.x; tz=p.z; }
+    else {
+      m.timer -= dt;
+      if(m.timer<=0){ m.timer=3; m.target.set((Math.random()-0.5)*50,0,(Math.random()-0.5)*50); }
+      tx=m.target.x; tz=m.target.z;
+    }
+    const ddx=tx-mp.x, ddz=tz-mp.z;
+    const dl=Math.hypot(ddx,ddz)||1;
+    const msp = m.state==='chase'? m.speed : m.speed*0.5;
+    m.body.setLinvel({x:ddx/dl*msp, y:m.body.linvel().y, z:ddz/dl*msp}, true);
+
+    if(distP < 1.8 && now > m.attackCd){
+      m.attackCd = now + 1.2;
+      playerHP -= 10 + level*3;
+      showMsg('Моб ударил! -'+(10+level*3));
+      updateHUD();
+      if(playerHP <= 0){
+        running = false;
+        rollbackToCheckpoint();
+        return;
+      }
+    }
+  }
+
+  // Синхронизация мешей
+  playerMesh.position.set(p.x, p.y-0.9, p.z);
+  if(len>0.05) playerMesh.rotation.y = Math.atan2(dx, dz);
+  for(const m of monsters){
+    const t = m.body.translation();
+    m.mesh.position.set(t.x, t.y-0.9, t.z);
+  }
+  for(const it of lootItems){
+    const t = it.body.translation();
+    it.mesh.position.set(t.x, t.y, t.z);
+    it.mesh.quaternion.copy(it.body.rotation());
+  }
+  for(const w of weaponItems){
+    const t = w.body.translation();
+    w.mesh.position.set(t.x, t.y, t.z);
+    w.mesh.quaternion.copy(w.body.rotation());
+  }
+
+  // Сдача лута
+  tryDeliver();
+
+  // Камера
+  camera.position.set(p.x, p.y + 7, p.z + 9);
+  camera.lookAt(p.x, p.y, p.z);
+
+  world.step();
+  renderer.render(scene, camera);
+}
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
